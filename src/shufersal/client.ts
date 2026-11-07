@@ -1,5 +1,6 @@
 import { MAX_QUANTITY } from '../list/parse-list.js';
 import { FormBody, SessionError, type Transport } from './transport.js';
+import { parseAddresses, parseCoupons, parsePaymentMethods, parseProduct, promotionText, type AddressChoice, type Coupon, type PaymentMethod, type ProductDetails } from './catalog.js';
 import {
   ENDPOINTS,
   parseCartEntries,
@@ -22,6 +23,7 @@ import {
   type Slot,
   type SourceItem,
 } from './types.js';
+import type { HttpMethod } from './transport.js';
 
 /**
  * Search, read the cart, add to the cart, and choose a delivery window.
@@ -159,11 +161,79 @@ export class ShufersalClient {
     return (await this.json('POST', ENDPOINTS.selectSlot, { homeDeliveryTimeSlot: slot.raw })) === true;
   }
 
-  private async json(method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<unknown> {
+  /** Catalog record: photo, deal, nutrition, ingredients, allergens, kosher. */
+  async product(code: string): Promise<ProductDetails> {
+    const productCode = /^P_\d+$/i.test(code) ? code.toUpperCase() : /^\d{4,14}$/.test(code) ? `P_${code}` : '';
+    if (!productCode) throw new SessionError(`Not a product code: ${code}`);
+    const details = parseProduct(await this.json('GET', `/online/he/products/${productCode}`));
+    if (!details) throw new SessionError(`No product details for ${productCode}.`);
+    const tooltip = await this.session.request('GET', `/online/he/promotions/displayForProduct/PROMOTION_TOOLTIP/${productCode}`);
+    if (tooltip.status === 200 && tooltip.contentType.includes('json')) {
+      try { details.promotionDetail = promotionText(JSON.parse(tooltip.text) as unknown); } catch { details.promotionDetail = null; }
+    }
+    return details;
+  }
+
+  /** Saved delivery addresses, without phone, name or notes. */
+  async addresses(): Promise<AddressChoice[]> {
+    return parseAddresses(await this.json('GET', ENDPOINTS.addressList));
+  }
+
+  /** Points the cart at one saved address. Delivery windows are for that address. */
+  async selectAddress(id: string): Promise<void> {
+    if (!/^[\w.-]{1,80}$/.test(id)) throw new SessionError('Not an address id from list_addresses.');
+    await this.json('POST', ENDPOINTS.selectAddress, { addressCode: id });
+  }
+
+  /** Saved cards. A full card number is reduced to its last four digits. */
+  async paymentMethods(): Promise<PaymentMethod[]> {
+    return parsePaymentMethods(await this.json('GET', ENDPOINTS.paymentInfos));
+  }
+
+  /** Uses one saved card for this cart. Does not store a new card. */
+  async selectPayment(id: string, type: string | null): Promise<void> {
+    if (!/^[\w.-]{1,80}$/.test(id)) throw new SessionError('Not a card id from list_payment_methods.');
+    await this.json('PUT', ENDPOINTS.selectPayment, { creditCardId: id, direct: false, defaultPaymentMethod: false, type });
+  }
+
+  /** Coupons already on the account. A shelf deal (second item half price) is on the product, not here. */
+  async coupons(): Promise<Coupon[]> {
+    return parseCoupons(await this.json('GET', ENDPOINTS.coupons));
+  }
+
+  async activateCoupon(code: string): Promise<unknown> {
+    if (!/^[\w-]{1,40}$/.test(code)) throw new SessionError('Not a coupon code from list_coupons.');
+    return this.json('POST', ENDPOINTS.activateCoupon, { couponCode: code });
+  }
+
+  /**
+   * The site's own cancel: DELETE /my-account/orders/{code}.
+   * Shufersal refuses this once the order can no longer be changed.
+   */
+  async cancelOrder(code: string): Promise<unknown> {
+    if (!/^\d+$/.test(code)) throw new SessionError(`Not an order code: ${code}`);
+    return this.json('DELETE', `${ENDPOINTS.orderDetail}${code}`);
+  }
+
+  /**
+   * The site's "edit this order": loads it back into the cart.
+   * Later cart edits and place_order update that order while Shufersal still allows it.
+   */
+  async editOrder(code: string): Promise<unknown> {
+    if (!/^\d+$/.test(code)) throw new SessionError(`Not an order code: ${code}`);
+    return this.json('GET', `/online/he/cart/cartFromOrder/${code}`);
+  }
+
+  private async json(method: HttpMethod, apiPath: string, body?: unknown): Promise<unknown> {
     const response = await this.session.request(method, apiPath, body);
-    if (response.status !== 200 || !response.contentType.includes('json')) {
+    if (response.status !== 200 && response.status !== 204) {
       throw new SessionError(`${apiPath} returned HTTP ${response.status} (${response.contentType || 'no content type'})`);
     }
-    return JSON.parse(response.text) as unknown;
+    const text = response.text.trim();
+    if (!text) return true;
+    if (response.contentType.includes('json') || text.startsWith('{') || text.startsWith('[') || text === 'true' || text === 'false') {
+      return JSON.parse(text) as unknown;
+    }
+    return { accepted: true };
   }
 }

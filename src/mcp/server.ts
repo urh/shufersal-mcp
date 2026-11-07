@@ -23,27 +23,32 @@ import { Choices } from '../list/choices.js';
  */
 
 const INSTRUCTIONS = `
-Shufersal (Israeli supermarket) tools. They build and edit the user's real cart,
-and they can place the order.
+Shufersal (Israeli supermarket) tools. They search the catalog, build and edit
+the cart, pick an address, a saved card and a delivery window, and place or
+cancel an order.
 
-Typical flow: status -> (login, only if not signed in) -> build the cart
-(fill_cart_from_list, add_order_to_cart, add_saved_list_to_cart, add_to_cart)
--> view_cart -> set_quantity / remove_from_cart -> list_delivery_slots ->
-choose_delivery_slot -> review_checkout -> place_order.
+Typical flow: status -> (login, only if not signed in) -> search_products ->
+get_product for the photo, deal, nutrition and ingredients -> add_to_cart by
+the P_ code -> view_cart -> set_quantity / remove_from_cart -> list_addresses
+-> choose_address -> list_delivery_slots -> choose_delivery_slot ->
+list_payment_methods -> choose_payment_method -> review_checkout -> place_order.
 
-place_order spends money. Call it only after the user explicitly says to place
-that order. It uses the card already saved on the Shufersal account. It does
-not ask for or accept a new card number.
+A shelf deal such as "the second one is 50% off" is the promotion field on
+search_products and get_product. list_coupons is the separate pile of coupons
+clipped to the account.
+
+place_order spends money. cancel_order and edit_order change an order that
+was already placed. Call each only after the user explicitly says to, and
+only with confirm true. choose_payment_method picks a card already saved at
+Shufersal. It does not take a new card number.
 
 Rules:
-- Ambiguous list lines are never guessed. Show the user the candidates and ask
-  which product they want, then add it by its P_ code with add_to_cart, passing
-  remember_as = the original line, so the same line resolves to that product
-  automatically next time (or call remember_choice).
-- Items sold by weight or package are not added automatically; tell the user to
-  add those in the app.
-- Before adding a whole past order or saved list, use dry_run and confirm with
-  the user. Never choose a delivery window the user did not ask for.
+- Search returns a P_ code. Add that code with add_to_cart. Do not guess
+  which result the user wanted.
+- Items sold by weight or package are not added automatically.
+- Delivery windows belong to the address chosen with choose_address. Until
+  one is chosen they belong to the account default.
+- Never choose an address, card, coupon or delivery window the user did not ask for.
 - Totals are Shufersal's own figures. Product names are Hebrew; search in Hebrew.
 `.trim();
 
@@ -237,7 +242,7 @@ export function createServer(shop: Shop): McpServer {
     'search_products',
     {
       title: 'Search products',
-      description: 'Search the Shufersal catalog (Hebrew works best). Returns P_ codes, names, brands, prices and stock.',
+      description: 'Search the Shufersal catalog (Hebrew works best). Each row has a P_ code to pass to add_to_cart, plus price, stock, photo, the printed deal, and calories when the catalog has them. get_product reads the rest.',
       inputSchema: { query: z.string().min(1), limit: z.number().int().min(1).max(20).default(10) },
       annotations: { readOnlyHint: true },
     },
@@ -246,14 +251,42 @@ export function createServer(shop: Shop): McpServer {
         shop.run(async (client) =>
           (await client.search(query.replace(/:/g, ' '), limit)).map((c) => ({
             code: c.code,
+            sku: c.sku,
             name: c.name,
             brand: c.brand,
             unit: c.unitDescription,
             price: c.priceText,
+            pricePerUnit: c.pricePerUnitText,
             inStock: c.inStock,
             sellingMethod: c.sellingMethod,
+            image: c.image,
+            promotion: c.promotion,
+            calories: c.calories,
+            fats: c.fats,
+            sodium: c.sodium,
+            sugar: c.sugar,
+            health: c.health,
+            url: c.url ? `https://www.shufersal.co.il/online/he${c.url}` : null,
           })),
         ),
+      ),
+  );
+
+  server.registerTool(
+    'get_product',
+    {
+      title: 'Product details',
+      description:
+        'Full catalog record for one P_ code or מקט from search_products: photo, price, deal text, nutrition table, ingredients, allergens and kosher. Add it with add_to_cart using the same code.',
+      inputSchema: { code: z.string().min(1).max(40) },
+      annotations: { readOnlyHint: true },
+    },
+    ({ code }) =>
+      respond(() =>
+        shop.run(async (client) => {
+          const product = await client.product(code);
+          return { ...product, url: product.url ? `https://www.shufersal.co.il/online/he${product.url}` : null };
+        }),
       ),
   );
 
@@ -500,10 +533,121 @@ export function createServer(shop: Shop): McpServer {
   );
 
   server.registerTool(
+    'list_addresses',
+    {
+      title: 'Saved delivery addresses',
+      description: 'Addresses saved on the account, as short labels. Phone and notes are left out. choose_address picks one before listing delivery windows.',
+      annotations: { readOnlyHint: true },
+    },
+    () => respond(() => shop.run((client) => client.addresses())),
+  );
+
+  server.registerTool(
+    'choose_address',
+    {
+      title: 'Choose a delivery address',
+      description: 'Point the cart at one id from list_addresses. Delivery windows after this are for that address. Only choose an address the user asked for.',
+      inputSchema: { id: z.string().min(1).max(80) },
+    },
+    ({ id }) =>
+      respond(() =>
+        shop.run(async (client) => {
+          const known = (await client.addresses()).some((address) => address.id === id);
+          if (!known) throw new SessionError('That id is not in list_addresses.');
+          await client.selectAddress(id);
+          return { chosen: id, reminder: 'Address selected. List the delivery windows again. Nothing is ordered.' };
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'list_payment_methods',
+    {
+      title: 'Saved cards',
+      description: 'Cards already saved at Shufersal, with the last four digits only. choose_payment_method picks one. This does not add a card.',
+      annotations: { readOnlyHint: true },
+    },
+    () => respond(() => shop.run((client) => client.paymentMethods())),
+  );
+
+  server.registerTool(
+    'choose_payment_method',
+    {
+      title: 'Choose a saved card',
+      description: 'Use one card from list_payment_methods for this order. Pass its id and type. Only after the user picks that card. No new card number is accepted.',
+      inputSchema: { id: z.string().min(1).max(80), type: z.string().min(1).max(80).nullable().optional() },
+    },
+    ({ id, type }) =>
+      respond(() =>
+        shop.run(async (client) => {
+          const card = (await client.paymentMethods()).find((method) => method.id === id);
+          if (!card) throw new SessionError('That id is not in list_payment_methods.');
+          await client.selectPayment(id, type ?? card.type);
+          return { chosen: card.label, reminder: 'Card selected. Nothing is ordered until place_order.' };
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'list_coupons',
+    {
+      title: 'Account coupons',
+      description: 'Coupons clipped to the account. A deal printed on a product (second item half price, 9 for 30) is the promotion field from search_products, not a coupon here.',
+      annotations: { readOnlyHint: true },
+    },
+    () => respond(() => shop.run((client) => client.coupons())),
+  );
+
+  server.registerTool(
+    'activate_coupon',
+    {
+      title: 'Activate an account coupon',
+      description: 'Activate one code from list_coupons. confirm must be true, and only after the user asks to activate that coupon.',
+      inputSchema: { code: z.string().min(1).max(40), confirm: z.literal(true) },
+    },
+    ({ code }) =>
+      respond(() =>
+        shop.run(async (client) => {
+          const result = await client.activateCoupon(code);
+          return { code, result };
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'cancel_order',
+    {
+      title: 'Cancel an order',
+      description: 'Cancel one order code from list_orders. confirm must be true, and only after the user asks to cancel that order. Shufersal rejects this once the order can no longer be changed. It is not retried.',
+      inputSchema: { code: z.string().regex(/^\d+$/), confirm: z.literal(true) },
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    ({ code }) => respond(() => shop.run(async (client) => ({ code, result: await client.cancelOrder(code) }))),
+  );
+
+  server.registerTool(
+    'edit_order',
+    {
+      title: 'Load an order back into the cart',
+      description:
+        'Shufersal edit: loads an existing order into the cart so items, the window and the card can be changed, then place_order updates it. confirm must be true, and only after the user asks to edit that order. This replaces what is in the cart.',
+      inputSchema: { code: z.string().regex(/^\d+$/), confirm: z.literal(true) },
+      annotations: { destructiveHint: true, openWorldHint: true },
+    },
+    ({ code }) =>
+      respond(() =>
+        shop.run(async (client) => {
+          await client.editOrder(code);
+          return { code, loadedIntoCart: true, reminder: 'The order is back in the cart. Change it, then place_order to update it. view_cart shows what is there now.' };
+        }),
+      ),
+  );
+
+  server.registerTool(
     'list_delivery_slots',
     {
       title: 'Delivery windows',
-      description: 'Available home-delivery windows for the default address (Israel time) and the one currently chosen.',
+      description: 'Home-delivery windows (Israel time) for the address chosen with choose_address, or the account default if none was chosen, plus the window currently selected.',
       annotations: { readOnlyHint: true },
     },
     () =>
@@ -565,7 +709,7 @@ export function createServer(shop: Shop): McpServer {
     {
       title: 'Place the Shufersal order',
       description:
-        'Clicks the confirm button and places a real paid order on the saved Shufersal card. Only call this after the user explicitly says to place this order. confirm must be true.',
+        'Clicks the confirm button and places a real paid order on the card chosen with choose_payment_method (or the card already selected on the account). Only call this after the user explicitly says to place this order. confirm must be true.',
       inputSchema: { confirm: z.literal(true).describe('Must be true, and only after the user explicitly said to place this order.') },
       annotations: { destructiveHint: true, openWorldHint: true },
     },

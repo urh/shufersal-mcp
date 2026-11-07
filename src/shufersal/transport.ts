@@ -26,9 +26,11 @@ export class FormBody {
   constructor(readonly fields: Record<string, string>) {}
 }
 
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
 export interface Transport {
-  /** POSTs carry the session's CSRF token (header for JSON, field for FormBody). */
-  request(method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<RawResponse>;
+  /** Writes carry the session's CSRF token (header for JSON, field for FormBody). */
+  request(method: HttpMethod, apiPath: string, body?: unknown): Promise<RawResponse>;
   pause(ms: number): Promise<void>;
   close(): Promise<void>;
 }

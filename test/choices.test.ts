@@ -20,6 +20,16 @@ const product = (sku: string, name: string, extra: Partial<Candidate> = {}): Can
   inStock: true,
   price: 7.35,
   priceText: '7.35 ₪',
+  pricePerUnitText: null,
+  image: null,
+  promotion: null,
+  promotionCodes: [],
+  calories: null,
+  fats: null,
+  sodium: null,
+  sugar: null,
+  health: [],
+  url: null,
   ...extra,
 });
 

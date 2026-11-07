@@ -1,207 +1,104 @@
-# shufersal-cart
+# Shufersal MCP
 
-Build and edit your **Shufersal online cart** from a shopping list, a past
-order or a saved list — from the command line or from an AI assistant over
-MCP (Claude, Codex, Cursor, …).
+Private server for Uri's own Shufersal Online account. Unofficial, and not affiliated with Shufersal.
 
-It searches, adds, changes and removes products, shows the cart with
-Shufersal's own total, picks a delivery window, and can place the order.
-`review_checkout` stops before payment. `place_order` confirms it, on the
-card already saved in the account, and only when `confirm` is true.
+An agent can search the catalog, read a product (photo, deal, nutrition, ingredients), add it to the cart by its `P_` code, pick a saved address, a delivery window and a saved card, then place the order. It can also change the cart, load an existing order back into the cart, and cancel an order Shufersal still allows to be cancelled.
 
-> Unofficial. Not affiliated with Shufersal. Cart, login, and slots come from
-> [shufersal-cart](https://github.com/digitalbastard103/shufersal-cart) (MIT).
-> The confirm click follows the sequence in eshaham/shufersal-automation (MIT).
-> Use it for your own account only.
+`place_order`, `cancel_order`, `edit_order` and `activate_coupon` run only when `confirm` is true, and only after you asked for that exact action. The password stays in `SHUFERSAL_PASSWORD`. It is never a tool argument.
 
-## What it can do
+Cart and login behavior started from [digitalbastard103/shufersal-cart](https://github.com/digitalbastard103/shufersal-cart) (MIT). The confirm click follows the sequence in eshaham/shufersal-automation (MIT). Address, card, coupon and cancel calls are the ones the Shufersal site itself makes.
 
-| | Command | MCP tool |
-|---|---|---|
-| Log in (stored password, or a browser window) | `npm run login` | `login` |
-| Search products | — | `search_products` |
-| Fill the cart from a text list | `npm run cart:fill -- list.txt` | `fill_cart_from_list` |
-| Remember "this line means this product" | `npm run choose -- "חלב 3%" P_4131074` | `remember_choice`, `list_choices`, `forget_choice` (or `add_to_cart` with `remember_as`) |
-| Add exact products by code | (pin `P_` codes in a list) | `add_to_cart` |
-| Start from a past order / saved list | `npm run history` | `add_order_to_cart`, `add_saved_list_to_cart` |
-| See the cart, line prices, total to pay | `npm run cart` | `view_cart` |
-| Change quantity / remove | `npm run cart -- --set P_x 3` / `--remove P_x` | `set_quantity`, `remove_from_cart` |
-| Delivery windows | `npm run slot` / `-- --pick "…"` | `list_delivery_slots`, `choose_delivery_slot` |
-| Review the checkout page, stop before pay | | `review_checkout` |
-| Place the order (`confirm` must be true) | | `place_order` |
-| Move a login to another machine | `npm run session -- export/import` | |
+## How an order goes
 
-Safety built in, not left to the caller:
+1. `search_products` with a Hebrew query. Each row has a `P_` code, price, stock, photo URL, the deal printed on the tile (for example "השני ב-50%" or "9 יח' ב-30 ₪"), and calories when the catalog has them.
+2. `get_product` with that code. This is the full record: large photo, nutrition table, ingredients, allergens, kosher, and the longer promotion text.
+3. `add_to_cart` with that same `P_` code. Ambiguous names are not guessed.
+4. `view_cart`, then `set_quantity` or `remove_from_cart`.
+5. `list_addresses`, then `choose_address` with the id you picked. Phone numbers are not returned.
+6. `list_delivery_slots`, then `choose_delivery_slot`. The windows are for the address from step 5 (the account default until you choose one).
+7. `list_payment_methods`, then `choose_payment_method`. You see the last four digits. A new card number is not accepted.
+8. `review_checkout` stops on the confirm button. `place_order` with `confirm: true` clicks it and pays with the card from step 7.
 
-- **`place_order` is the only payment.** It refuses to run unless `confirm` is true. The password is read from the server env, never from the chat.
-- **Ambiguous items are never guessed.** "חלב 3%" with several sizes comes back
-  as a list of candidates for you to choose from; only a line that matches
-  exactly one in-stock product is added automatically.
-- **Re-running never doubles the cart:** products already in it are left alone.
-- **Every change is verified** against the cart the site returns.
-- **Items sold by weight** are reported, not added (their quantity semantics
-  were never captured, so they are not automated).
-- **A refused request (403/429/challenge) stops the run.** It is never
-  retried, and neither is a failed login.
+Weight and package items are reported and not added. A 403 or a challenge stops the run and is not retried.
+
+## Deals and coupons
+
+Two different things:
+
+- A deal on the product (second item half price, 9 for 30 shekels) is the `promotion` field from search and from `get_product`.
+- `list_coupons` is the pile of coupons already clipped to the account. `activate_coupon` turns one on, and only with `confirm: true`.
+
+## Change or cancel an order
+
+- `list_orders` shows codes. `cancel_order` sends the site's own cancel. Shufersal rejects it once the order can no longer change.
+- `edit_order` loads that order back into the cart (and replaces what was there). Change items, the window or the card, then `place_order` updates it while Shufersal still allows the edit.
+
+## Tools
+
+| | MCP tool |
+|---|---|
+| Log in from the server env, or a browser window | `login` |
+| Search, then read one product | `search_products`, `get_product` |
+| Add by `P_` code, fill a list, remember a choice | `add_to_cart`, `fill_cart_from_list`, `remember_choice` |
+| Cart | `view_cart`, `set_quantity`, `remove_from_cart` |
+| Past orders and saved lists | `list_orders`, `add_order_to_cart`, `list_saved_lists`, `add_saved_list_to_cart` |
+| Address, window, card | `list_addresses`, `choose_address`, `list_delivery_slots`, `choose_delivery_slot`, `list_payment_methods`, `choose_payment_method` |
+| Account coupons | `list_coupons`, `activate_coupon` |
+| Pay, edit, cancel | `review_checkout`, `place_order`, `edit_order`, `cancel_order` |
+
+The agent skill for this flow is `skills/shufersal/SKILL.md`.
 
 ## Quick start
 
-Requires Node.js 22.5+.
+Node.js 22.5+.
 
 ```bash
-git clone <this repo> shufersal-cart && cd shufersal-cart
+git clone https://github.com/urh/shufersal-mcp.git
+cd shufersal-mcp
 npm install
-cp .env.example .env          # optional settings, see below
-npm run login                 # once: see "Logging in"
-npm run cart                  # see your cart and total
+cp .env.example .env
 ```
 
-Fill a cart from a list (`--dry-run` first to see what would happen):
+Put `SHUFERSAL_USERNAME` and `SHUFERSAL_PASSWORD` in `.env` or in the server secret store. The recorded login (October 2026) needed no captcha and no SMS. If Shufersal starts asking for one, login fails and is not retried.
 
 ```bash
-npm run cart:fill -- lists/example.txt --dry-run
-npm run cart:fill -- lists/example.txt
+npm run login
+npm run cart
 ```
-
-Or start from what you ordered last time:
-
-```bash
-npm run history                          # recent orders + saved lists
-npm run history -- --order latest        # writes lists/order-<code>.txt - edit it, then cart:fill it
-npm run history -- --list "<list name>"
-```
-
-Then:
-
-```bash
-npm run cart -- --set P_4131074 3        # change a quantity (0 removes)
-npm run slot                             # list delivery windows
-npm run slot -- --pick "2026-11-02 18:00"
-```
-
-…and pay in the Shufersal app or site.
 
 ## Logging in
 
-Everything after a login runs as **plain HTTP with the saved session** —
-no browser. The session (`sessions/shufersal-cookies.json`) stayed valid
-through hours of repeated use when tested; how long it lasts beyond that has
-not been measured yet (the login sends `remember-me=True`, which suggests
-long-lived). When it expires, you log in again once.
-There are three ways to get a session:
+After login, cart calls are plain HTTP with the saved session (`sessions/shufersal-cookies.json`, gitignored). Checkout opens Chrome with those cookies and types the password from the env again, because the site asks for it.
 
-| Option | How | Where it works |
-|---|---|---|
-| **A. Stored username/password** | Put `SHUFERSAL_USERNAME` and `SHUFERSAL_PASSWORD` in `.env` (or your server's secret store). Logins — including automatic renewal when the session expires — then happen over HTTP with no browser. | Anywhere, including a headless server |
-| **B. Browser login** | `npm run login -- --browser` opens Chrome; you log in yourself. | A machine with a desktop and Chrome |
-| **C. Import a session** | Log in on your PC (B), `npm run session -- export s.json`, copy it to the server, `npm run session -- import s.json`. | Anywhere; nothing secret stored on the server except the session itself |
+| Option | How |
+|---|---|
+| Stored username and password | `SHUFERSAL_USERNAME` and `SHUFERSAL_PASSWORD`. Works on a headless server. |
+| Browser | `npm run login -- --browser` on a machine with Chrome. |
+| Import a session | `npm run session -- export s.json` on a machine that is logged in, then import it on the server. |
 
-Notes:
+The password is sent only to Shufersal's login form and the checkout password box. The MCP tools never receive it.
 
-- Option A uses the site's own login form, field for field
-  (`docs/SHUFERSAL-API.md`). The recorded login (2026-10) needed **no captcha
-  and no SMS code**. If Shufersal ever asks for one, the login fails cleanly,
-  is **not retried** (to avoid locking the account), and you fall back to B or C.
-- The password is only sent to that login form. It is never logged or written
-  to disk by the tool. If it is in `.env`, `.env` itself is plaintext on disk;
-  on a server, prefer the platform's secret store.
-- An AI assistant using the MCP server **never sees the password**; it only
-  calls tools.
-- The session file is a logged-in key to the account until it expires.
-  It is gitignored; move it only over encrypted channels.
+## MCP
 
-## Use from an AI assistant (MCP)
-
-```bash
-claude mcp add shufersal -- node <path-to-repo>/bin/shufersal-mcp.mjs     # Claude Code
-```
-
-Claude Desktop / Cursor (`mcpServers` in the client's config):
 ```json
 { "mcpServers": { "shufersal": { "command": "node", "args": ["<path-to-repo>/bin/shufersal-mcp.mjs"] } } }
 ```
 
-Codex (`~/.codex/config.toml`):
-```toml
-[mcp_servers.shufersal]
-command = "node"
-args = ["<path-to-repo>/bin/shufersal-mcp.mjs"]
-```
+The server speaks MCP over stdio, so the assistant runs on the same machine. `place_order` spends money and is called only after you say to place that order.
 
-Then ask, e.g.: *"Start my Shufersal cart from last week's order, swap the
-milk for Tnuva 3%, add two bamba, show me the total and pick Monday evening."*
-
-The server sends the assistant its rules (never guess ambiguous items, dry-run
-whole orders first, only choose a delivery window you asked for). `place_order`
-spends money and is called only after you explicitly say to place that order.
-A browser opens for checkout, and for `login` when no stored password exists.
-
-The server speaks MCP over **stdio**, so the assistant must run on the same
-machine. Using it from a phone or a cloud assistant needs a remote transport —
-see `docs/DEPLOYMENT.md`.
-
-## List format
-
-```
-# comments and blank lines are ignored
-חלב 3% x2            quantity via x2 / ×2 / *2, or a leading "2 x"
-ביצים L 12           a number inside a line stays part of the product name
-4131074 x2           a line that is only a number is a מקט: exact lookup
-P_7290000042011 x3   exact product code: no search, no guessing
-P_4131074   # note   text after " #" is a note (shown in output)
-```
-
-### Remembered choices
-
-When a line is ambiguous, choose once and it is remembered:
-
-```bash
-npm run choose -- "חלב 3%" P_4131074      # or the מקט: 4131074
-npm run choose -- --list
-npm run choose -- --forget "חלב 3%"
-```
-
-From then on that line is looked up **exactly by the product's מקט** — with
-live price and stock — instead of being searched. Lines match regardless of
-word order, and "3 אחוז" counts as "3%" (so "חלב 3 אחוז" finds the same
-choice). A remembered product that is out of stock is reported, never swapped
-for something else. Choices live in `lists/choices.json` (personal, gitignored).
-Over MCP the assistant does this for you: when you pick a candidate, it adds
-it with `remember_as` (or calls `remember_choice`).
-
-The מקט is the number shown on the Shufersal product page (the site's `sku`).
-For some products it is the package barcode; for many it is a shorter internal
-number, and the package barcode will not find them.
-
-## Configuration (`.env`)
+## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SHUFERSAL_USERNAME`, `SHUFERSAL_PASSWORD` | — | Login option A. Set by the account owner only. |
-| `SHUFERSAL_TRANSPORT` | `http` | `browser` runs every request inside Chrome instead (fallback if plain HTTP is ever refused) |
-| `SHUFERSAL_COOKIE_FILE` | `sessions/shufersal-cookies.json` | Saved session |
-| `SHUFERSAL_BROWSER_CHANNEL` | `chrome` | Browser for login B: `chrome` or `msedge` |
-| `SHUFERSAL_HEADLESS` | `1` | Browser login starts hidden and shows a window only if a login is needed |
-| `SHUFERSAL_USER_DATA_DIR` | `sessions/shufersal` | Browser profile for login B |
-| `SHUFERSAL_LOGIN_TIMEOUT_SECONDS` | `300` | How long a browser login waits for you |
-| `SHUFERSAL_REQUEST_DELAY_MS` | `1200` | Pause between searches — a person shopping, not a crawler |
+| `SHUFERSAL_USERNAME`, `SHUFERSAL_PASSWORD` | | Login, and the checkout password prompt. |
+| `SHUFERSAL_TRANSPORT` | `http` | `browser` runs every request inside Chrome. |
+| `SHUFERSAL_COOKIE_FILE` | `sessions/shufersal-cookies.json` | Saved session. |
+| `SHUFERSAL_BROWSER_CHANNEL` | `chrome` | `chrome` or `msedge`. |
+| `SHUFERSAL_HEADLESS` | `1` | Browser login starts hidden. |
+| `SHUFERSAL_REQUEST_DELAY_MS` | `1200` | Pause between searches. |
 
-## Documentation
-
-- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — running it on a server, login options there, remote/mobile use
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the code is organised and why
-- [`docs/SHUFERSAL-API.md`](docs/SHUFERSAL-API.md) — every endpoint used, with request/response contracts
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — development, tests, capturing new endpoints safely
-
-## Status
-
-Tested against a real account (2026-10): search, list fill, bulk add, cart
-view/edit/remove, totals, order history, saved lists, delivery windows,
-browser login, session export/import, and the MCP server end to end.
-The password login is implemented exactly to a recorded real login and
-covered by tests against a fake site, but should be confirmed once with real
-credentials (`npm run login -- --password`).
+More detail: `docs/SHUFERSAL-API.md`, `docs/DEPLOYMENT.md`, `docs/ARCHITECTURE.md`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

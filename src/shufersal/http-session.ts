@@ -1,5 +1,5 @@
 import { CookieJar } from './cookies.js';
-import { assertNotBlocked, FormBody, LoginRejectedError, SessionError, type RawResponse, type Transport } from './transport.js';
+import { assertNotBlocked, FormBody, LoginRejectedError, SessionError, type HttpMethod, type RawResponse, type Transport } from './transport.js';
 import { SHUFERSAL_HOME, SHUFERSAL_ORIGIN } from './types.js';
 
 /**
@@ -17,7 +17,7 @@ export class HttpSession implements Transport {
     private readonly cookieFile: string,
   ) {}
 
-  async request(method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<RawResponse> {
+  async request(method: HttpMethod, apiPath: string, body?: unknown): Promise<RawResponse> {
     const url = `${SHUFERSAL_ORIGIN}${apiPath}`;
     const headers: Record<string, string> = {
       Accept: '*/*',
@@ -26,16 +26,16 @@ export class HttpSession implements Transport {
       Referer: SHUFERSAL_HOME,
     };
     let payload: string | undefined;
-    if (method === 'POST') {
+    if (method !== 'GET') {
       const token = await this.csrfToken();
       headers['Origin'] = SHUFERSAL_ORIGIN;
+      headers['csrftoken'] = token;
       if (body instanceof FormBody) {
         headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
         payload = new URLSearchParams({ ...body.fields, CSRFToken: token }).toString();
-      } else {
-        headers['csrftoken'] = token;
+      } else if (body !== undefined) {
         headers['Content-Type'] = 'application/json';
-        payload = body === undefined ? undefined : JSON.stringify(body);
+        payload = JSON.stringify(body);
       }
     }
     const response = await this.send(url, method, headers, payload);

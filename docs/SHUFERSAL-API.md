@@ -184,10 +184,34 @@ stock, deliveryItem } }`.
 `{ name, entries: [{ quantity, unitOfMeasure: "BY_UNIT", product: { productCode,
 isOutOfStock, isInCart, product: { name, … } } }] }`.
 
+## Address, card, coupons, cancel
+
+Taken from the site's own checkout scripts (`accountmodals*.js`, November 2026).
+Responses were not captured live, so the client reads them defensively and
+stops on a non-200.
+
+| Call | What it does |
+|---|---|
+| `GET /checkout/address/list` | Saved addresses. The tool returns a short label and drops phone and notes. |
+| `POST /checkout/address/select-cart-address` | `{ addressCode }`. Delivery windows after this are for that address. |
+| `GET /checkout/payment/customer/paymentInfos` | Saved cards. A run of 8 or more digits is reduced to the last four before it leaves the process. |
+| `PUT /checkout/payment/select` | `{ creditCardId, direct: false, defaultPaymentMethod: false, type }`. |
+| `GET /my-account/coupons/my-coupons` | Coupons clipped to the account. |
+| `POST /my-account/coupons/activate-coupon` | `{ couponCode }`. |
+| `DELETE /my-account/orders/<code>` | The site's cancel (`orders.cancel`). Refused once the order can no longer change. |
+| `GET /cart/cartFromOrder/<code>` | Loads that order back into the cart for editing. |
+
+A deal printed on a product ("השני ב-50%", "9 יח' ב-30 ₪") is `promotionMsg` on
+search and on `GET /products/<code>`. It is not one of these coupons.
+`GET /promotions/displayForProduct/PROMOTION_TOOLTIP/<code>` is the longer text.
+
+`GET /products/<code>` is the catalog record: photo, nutrition table
+(`classifications` named ערכים תזונתיים), ingredients (רכיבים), allergens, kosher.
+
 ## Checkout
 
-The JSON checkout calls (`/checkout/payment/paymentModes`, `/cart/checkout/auth`)
-were not captured. `review_checkout` and `place_order` drive the page instead:
+`review_checkout` and `place_order` still drive the page, after the address,
+window and card above have been chosen:
 
 1. Open `/online/he/cart/cartsummary` with the saved cookies.
 2. Click `.miglog-cart-summary-checkoutLink`. Close `.giftProductsModal` if it appears, then click again.

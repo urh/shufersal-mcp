@@ -34,7 +34,7 @@ describe('MCP server', () => {
     const client = await connected();
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(
-      expect.arrayContaining(['status', 'login', 'search_products', 'view_cart', 'add_to_cart', 'fill_cart_from_list', 'set_quantity', 'remove_from_cart', 'add_order_to_cart', 'add_saved_list_to_cart', 'list_delivery_slots', 'choose_delivery_slot']),
+      expect.arrayContaining(['status', 'login', 'search_products', 'get_product', 'view_cart', 'add_to_cart', 'fill_cart_from_list', 'set_quantity', 'remove_from_cart', 'add_order_to_cart', 'add_saved_list_to_cart', 'list_addresses', 'choose_address', 'list_payment_methods', 'choose_payment_method', 'list_coupons', 'list_delivery_slots', 'choose_delivery_slot', 'cancel_order', 'edit_order']),
     );
     expect(names).toEqual(expect.arrayContaining(['review_checkout', 'place_order']));
     expect(client.getInstructions()).toMatch(/place_order spends money/);

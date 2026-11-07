@@ -22,8 +22,18 @@ export const ENDPOINTS = {
    * removal, so they must always come from a fresh cart read.
    */
   cartUpdate: '/online/he/cart/update',
-  /** -> JSON array of saved addresses; used only as a "signed in?" probe, never printed */
+  /** -> JSON array of saved addresses. The signed-in probe uses it; list_addresses prints a short label. */
   addressList: '/online/he/checkout/address/list',
+  /** POST `{ addressCode }` selects which saved address the cart delivers to. */
+  selectAddress: '/online/he/checkout/address/select-cart-address',
+  /** -> saved cards. Full numbers are redacted before they leave this process. */
+  paymentInfos: '/online/he/checkout/payment/customer/paymentInfos',
+  /** PUT `{ creditCardId, direct, defaultPaymentMethod, type }`. */
+  selectPayment: '/online/he/checkout/payment/select',
+  /** -> the member's clipped coupons. */
+  coupons: '/online/he/my-account/coupons/my-coupons',
+  /** POST `{ couponCode }`. */
+  activateCoupon: '/online/he/my-account/coupons/activate-coupon',
   /** -> JSON `{ "YYYYMMDD": RawSlot[] }` for the account's default address. Query copied from the capture. */
   deliverySlots: '/online/he/timeSlot/preselection/getHomeDeliverySlots?amount=1.0&prescription=false',
   /** -> JSON RawSlot; every field null / code null when nothing is chosen */
@@ -225,6 +235,17 @@ export type RawSearchResult = {
   sellingMethod?: { code?: string | null } | null;
   stock?: { stockLevelStatus?: { code?: string | null } | null } | null;
   price?: { value?: number | null; formattedValue?: string | null } | null;
+  pricePerUnit?: { formattedValue?: string | null } | null;
+  baseProductImageLarge?: string | null;
+  images?: Array<{ format?: string | null; url?: string | null }> | null;
+  promotionMsg?: string | null;
+  promotionCodes?: string[] | null;
+  calories?: number | null;
+  fats?: number | null;
+  sodium?: number | null;
+  sugar?: number | null;
+  healthAttributes?: Array<{ code?: string | null }> | null;
+  url?: string | null;
 };
 
 export type RawSearchResponse = {
@@ -244,6 +265,21 @@ export type Candidate = {
   inStock: boolean;
   price: number | null;
   priceText: string | null;
+  /** Price per comparison unit, as the site prints it ("0.74 ₪"). */
+  pricePerUnitText: string | null;
+  /** Large product photo. Public catalog URL. */
+  image: string | null;
+  /** The deal the site prints on the tile, such as "השני ב-50%" or "9 יח' ב-30 ₪". */
+  promotion: string | null;
+  promotionCodes: string[];
+  /** Per 100g when the catalog has them. The full table is on get_product. */
+  calories: number | null;
+  fats: number | null;
+  sodium: number | null;
+  sugar: number | null;
+  health: string[];
+  /** Path on shufersal.co.il. */
+  url: string | null;
 };
 
 /** "P_4131074" -> "4131074". Some variant codes carry a suffix ("P_7296073409458_40"); the מקט is the first number. */
@@ -265,6 +301,16 @@ export function toCandidate(raw: RawSearchResult): Candidate | null {
     inStock: stock !== 'outOfStock',
     price: typeof raw.price?.value === 'number' ? raw.price.value : null,
     priceText: raw.price?.formattedValue ?? null,
+    pricePerUnitText: raw.pricePerUnit?.formattedValue ?? null,
+    image: raw.baseProductImageLarge ?? raw.images?.find((image) => image.format === 'large' && image.url)?.url ?? raw.images?.find((image) => image.url)?.url ?? null,
+    promotion: raw.promotionMsg?.trim() || null,
+    promotionCodes: (raw.promotionCodes ?? []).filter((code): code is string => typeof code === 'string' && code !== ''),
+    calories: typeof raw.calories === 'number' ? raw.calories : null,
+    fats: typeof raw.fats === 'number' ? raw.fats : null,
+    sodium: typeof raw.sodium === 'number' ? raw.sodium : null,
+    sugar: typeof raw.sugar === 'number' ? raw.sugar : null,
+    health: (raw.healthAttributes ?? []).map((row) => row.code).filter((code): code is string => typeof code === 'string' && code !== ''),
+    url: raw.url ?? null,
   };
 }
 

@@ -111,15 +111,15 @@ export class ShufersalSession implements Transport {
       .map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, expires: c.expires, secure: c.secure }));
   }
 
-  /** In-page fetch. POSTs carry the CSRF token the page itself exposes. */
-  async request(method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<RawResponse> {
+  /** In-page fetch. Writes carry the CSRF token the page itself exposes. */
+  async request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', apiPath: string, body?: unknown): Promise<RawResponse> {
     const page = this.requirePage();
     const form = body instanceof FormBody ? body.fields : null;
     const result = await page.evaluate(
       async ({ url, method, body, form }) => {
         const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest', Accept: '*/*' };
         let payload: string | undefined;
-        if (method === 'POST') {
+        if (method !== 'GET') {
           const meta = document.querySelector('meta[name="_csrf"]')?.getAttribute('content');
           const acc = (window as unknown as { ACC?: { config?: { CSRFToken?: string } } }).ACC?.config?.CSRFToken;
           const token = meta || acc;
